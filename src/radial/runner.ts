@@ -193,6 +193,11 @@ function summarize(batch: BatchResult, item: RadialItem): ActionResult {
   if (ok.length === 0 && skipped > 0) {
     return { title: 'Nothing new to write', detail: 'Every result already exists — skipped.' };
   }
+  if (ok.length === 0 && batch.failures.length > 0) {
+    // Nothing came out: say why, as an error, rather than "0 files ready".
+    const first = batch.failures[0];
+    throw Object.assign(new Error(first.message), { details: first.details ?? undefined });
+  }
   const title = ok.length === 1 ? ok[0].name : `${plural(ok.length, 'file', 'files')} ready`;
   const bits: string[] = [];
   if (ok.length === 1) {

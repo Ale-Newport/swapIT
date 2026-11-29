@@ -452,7 +452,12 @@ fn office_plan(input_ext: &str, target: &str) -> OfficePlan {
     // A PDF opens in Draw, a drawing program with no Word export: `--convert-to docx` alone ends
     // with "no export filter" and writes nothing. Reading it with the Writer import filter
     // makes it a text document, which every document format can be written from.
-    let infilter = (input_ext == "pdf").then_some("writer_pdf_import");
+    // A slide deck is the exception: each page becomes a slide in Impress.
+    let infilter = (input_ext == "pdf").then_some(if matches!(target, "pptx" | "ppt" | "odp") {
+        "impress_pdf_import"
+    } else {
+        "writer_pdf_import"
+    });
     let convert_to = match target {
         // Plain HTML export leaves each picture beside the page as a separate file, and the
         // conversion folder is searched for "the" result. Embedding the pictures makes the page
@@ -511,7 +516,7 @@ fn office_profile_arg() -> String {
 static OFFICE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Run one LibreOffice conversion into `work` and return the file it wrote there.
-async fn office_convert(
+pub(crate) async fn office_convert(
     job: Option<&jobs::JobHandle>,
     soffice: &std::path::Path,
     input: &std::path::Path,
@@ -869,6 +874,17 @@ mod tests {
             let body = std::fs::read(&rtf).unwrap();
             assert!(body.starts_with(b"{\\rtf"), "an RTF file starts with {{\\rtf");
             assert!(String::from_utf8_lossy(&body).contains("Revenue"));
+            std::fs::remove_dir_all(&dir).ok();
+        }
+
+        /// iLovePDF's "PDF to PowerPoint": each page becomes a slide, read with Impress's importer.
+        #[tokio::test]
+        async fn pdf_to_powerpoint() {
+            let Some(soffice) = soffice() else { return };
+            let dir = scratch("pptx");
+            let pdf = text_pdf(&soffice, &dir).await;
+            let pptx = convert(&soffice, &pdf, "pptx").await.expect("PDF to PowerPoint must produce a file");
+            assert!(zip_text(&pptx, "ppt/slides/slide1.xml").contains("Revenue grew"), "the page is a slide with its words");
             std::fs::remove_dir_all(&dir).ok();
         }
 

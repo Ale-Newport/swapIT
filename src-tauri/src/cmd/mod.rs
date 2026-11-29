@@ -1,5 +1,6 @@
 pub mod archives;
 pub mod awake;
+pub mod docs;
 pub mod files;
 pub mod hashing;
 pub mod images;

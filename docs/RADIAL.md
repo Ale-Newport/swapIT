@@ -297,6 +297,22 @@ from it, so changing a number there moves both.
 (`src/radial/dev/Demo.tsx`) and a masked `backdrop-filter` stands in for the macOS blur, so the ring,
 cards, pill and search can be iterated on without building the app.
 
+### Document actions (`cmd/docs.rs`, `catalog/documents.ts`)
+
+| command | args | does |
+| --- | --- | --- |
+| `merge_documents` | `inputs, output` (≥ 2) | `FileResult` — Pandoc reads each file to JSON (non-`.docx` go through LibreOffice to `.docx` first), the blocks are joined with Word page breaks, and the result is written with the first document as `--reference-doc`, stripped of its body pictures so they are not stored twice. |
+| `pdf_ocr` | `inputs, languages?, output` | pages rendered at 300 dpi (`pdftoppm`), read by Tesseract as a text-only PDF, laid under the original pages with `qpdf --underlay` — the PDF looks the same and gains a text layer. Refuses a PDF that already has text. |
+| `pdf_to_pdfa` | `inputs, output` | Ghostscript `-dPDFA=2` with a prefix file (absolute path — a bare `PDFA_def.ps` finds Ghostscript's sample) whose output intent is macOS's sRGB profile. |
+| `repair_pdf` | `inputs, output` | `qpdf` rebuild; Ghostscript rewrite when qpdf only half-succeeds. |
+| `remove_background` | `inputs, output` | Vision's `VNGenerateForegroundInstanceMaskRequest` through `osascript -l JavaScript`, written as a transparent PNG (macOS 14+). |
+
+PDF → PowerPoint is a `convert_document` target: a PDF is read with `impress_pdf_import` for `pptx` and with
+`writer_pdf_import` for everything else. Rotate, page numbers, split into pages and "one PDF" from documents run in
+the webview with pdf-lib. `cmd::docs::tests::real_tools` runs every recipe against the real programs.
+
+---
+
 ## 10. As built — notes and deviations
 
 * **Cold start.** The first `radial://open` can fire before the overlay's React tree has mounted.
@@ -401,3 +417,34 @@ radialLayouts: { image: { order: ['convert:jpg', 'edit:compress', …], off: ['c
   ring had them) and an empty result (falls back to the standard ring).
 * `MenuModel` also returns `standard` (the hand-built first ring) and `candidates` (every action of the kind).
 
+## 14. Staying alive (`radial/health.rs`)
+
+The ring is a web page in a window that is hidden almost all the time, and macOS treats hidden pages as fair game:
+WebKit suspends their process a few seconds after the window is ordered out (`ProcessThrottler … Suspended` in the
+system log), and may end it under memory pressure. A suspended page answered the shortcut late; a page whose process
+was gone never answered, so the shortcut looked dead until Toolbox was restarted. The layers:
+
+1. `inactiveSchedulingPolicy = none` on the ring's `WKPreferences` (macOS 14+): its JavaScript stays awake.
+2. Tauri's `on_web_content_process_terminate` reloads any page whose process ended.
+3. The page calls `radial_ack(session)` first thing on `radial://open`. No ack within `ACK_LIMIT` (1.2 s) → the page
+   is reloaded while the window waits, transparent; the reloaded page picks the pending open up through
+   `radial_last_open`. Still nothing after 8 s → the ring is closed rather than left empty.
+4. While hidden, the page is pinged (`radial://ping` → `radial_pong`) every 5 minutes and 3 s after the Mac wakes,
+   the screens wake or the session becomes active; an unanswered ping reloads it. Waking also re-runs `reconcile`
+   (shortcuts, drag monitor, tray).
+5. `disableAutomaticTermination` and the App Nap opt-out keep the process itself around.
+6. The login item (`~/Library/LaunchAgents/Toolbox.plist`) is rewritten at startup, and right after *Open at login*
+   is switched on (`radial_harden_login_item`), with `KeepAlive { SuccessfulExit = false }`, `ProcessType =
+   Interactive`, `LimitLoadToSessionType = Aqua`: launchd restarts Toolbox if it crashes or is killed, not after Quit.
+
+7. Full-screen apps: the ring lives in an `NSPanel` of its own (`window::host_in_panel`). tao's window is created as
+   usual, then its content view — the web view inside — moves into a borderless, non-activating panel that joins
+   every Space, and tao's window stays hidden. (Swapping the class of tao's window, as before, stopped working: WebKit
+   observes the window it is in, so by then its class is a KVO subclass, and since tao 0.37 the `focusable` ivar the
+   swap relied on no longer exists — the ring silently became a plain window that never reached a full-screen
+   Space, while the shortcut still activated Toolbox and the invisible ring swallowed the keys.) To show it, the
+   panel is ordered in on the current Space first and the app activated second, so the keyboard reaches the ring
+   and macOS has no reason to switch Spaces; closing gives the focus back to the previous app. Key changes come from
+   `NSWindowDidBecomeKey/DidResignKey` (`on_ring_focus`) since tao no longer sees them.
+
+Everything is logged to `~/Library/Logs/Toolbox/radial.log` (rotated at 512 KB).

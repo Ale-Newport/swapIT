@@ -40,6 +40,7 @@ const BLURB: Record<string, string> = {
   opus: 'Opus',
   txt: 'Plain text',
   docx: 'Word',
+  pptx: 'Slides',
   odt: 'OpenDocument',
   rtf: 'Rich text',
   html: 'Web page',

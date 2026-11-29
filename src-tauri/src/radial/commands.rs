@@ -44,6 +44,26 @@ pub fn radial_ready(app: AppHandle, session: u64) -> AppResult<()> {
     Ok(())
 }
 
+/// The page received the open for `session` — it is alive, even if painting takes a moment.
+#[tauri::command]
+pub fn radial_ack(session: u64) -> AppResult<()> {
+    super::health::acknowledge(session);
+    Ok(())
+}
+
+/// The hidden page answered a health ping.
+#[tauri::command]
+pub fn radial_pong(nonce: u64) -> AppResult<()> {
+    super::health::pong(nonce);
+    Ok(())
+}
+
+/// "Open at login" was just switched on: make the new login item the kind that keeps Toolbox running.
+#[tauri::command]
+pub fn radial_harden_login_item(app: AppHandle) -> AppResult<bool> {
+    Ok(super::refresh_launch_agent(&app))
+}
+
 /// The settings page is recording a new shortcut (`true`) or is done (`false`): while it
 /// records, the current shortcuts are released so pressing one does not fire it.
 #[tauri::command]

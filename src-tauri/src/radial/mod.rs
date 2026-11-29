@@ -8,6 +8,7 @@ pub mod context;
 pub mod drag;
 pub mod geometry;
 pub mod glass;
+pub mod health;
 pub mod hotkeys;
 pub mod permissions;
 pub mod service;
@@ -115,6 +116,8 @@ pub struct State {
     /// the old combination does not fire it. `suspend_epoch` lets a stale auto-resume be ignored.
     pub shortcuts_suspended: bool,
     pub suspend_epoch: u64,
+    /// The ring's page is being reloaded to answer an open it missed (`health::heal`).
+    pub healing: bool,
 }
 
 impl State {
@@ -154,6 +157,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     keep_responsive();
     window::create(app)?;
     reconcile(app);
+    health::start(app);
     Ok(())
 }
 
@@ -167,10 +171,13 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
 fn keep_responsive() {
     use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
     let reason = NSString::from_str("Listening for the global shortcuts");
-    let token = NSProcessInfo::processInfo()
-        .beginActivityWithOptions_reason(NSActivityOptions::UserInitiatedAllowingIdleSystemSleep, &reason);
+    let info = NSProcessInfo::processInfo();
+    let token = info.beginActivityWithOptions_reason(NSActivityOptions::UserInitiatedAllowingIdleSystemSleep, &reason);
     // The activity lasts as long as the token is alive: keep it for the whole run.
     std::mem::forget(token);
+    // A menu bar app has no windows open most of the time, which is when macOS may quit an app
+    // on its own to save memory. Toolbox has to stay running for the shortcut to work.
+    info.disableAutomaticTermination(&NSString::from_str("Toolbox answers global shortcuts"));
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -379,24 +386,86 @@ pub fn launch_main_window(app: &AppHandle, background: bool) {
     }
 }
 
-/// A login item written by an earlier version has no `--background` flag, so it would open the
-/// window at every login. Rewrite it — but only when it points at this very executable, so a
-/// development build never takes over the real one's login item.
-pub fn refresh_launch_agent(app: &AppHandle) {
-    use tauri_plugin_autostart::ManagerExt;
-    let Ok(exe) = std::env::current_exe() else { return };
+/// Make the login item (`~/Library/LaunchAgents/<name>.plist`, written by the autostart plugin)
+/// the kind that keeps Toolbox running: started quietly at login (`--background`), restarted by
+/// launchd if it ever crashes or is killed — but not after Quit, which exits cleanly — and run as
+/// an interactive app rather than a throttled background job. Only a login item that points at
+/// this very executable is touched, so a development build never takes over the real one's.
+/// Returns whether the file was rewritten. Takes effect at the next login.
+pub fn refresh_launch_agent(_app: &AppHandle) -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
     let exe = exe.to_string_lossy().to_string();
-    let Some(dir) = dirs::home_dir().map(|h| h.join("Library/LaunchAgents")) else { return };
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let outdated = entries.flatten().any(|e| {
-        e.path().extension().is_some_and(|x| x == "plist")
-            && std::fs::read_to_string(e.path()).is_ok_and(|t| t.contains(&exe) && !t.contains(BACKGROUND_FLAG))
-    });
-    if outdated {
-        let launcher = app.autolaunch();
-        let _ = launcher.disable();
-        let _ = launcher.enable();
+    let Some(dir) = dirs::home_dir().map(|h| h.join("Library/LaunchAgents")) else { return false };
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    let mut rewrote = false;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.extension().is_some_and(|x| x == "plist") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        if !text.contains(&format!("<string>{}</string>", xml_escape(&exe))) {
+            continue;
+        }
+        let label = plist_label(&text).unwrap_or_else(|| "Toolbox".to_string());
+        let wanted = login_item_plist(&label, &exe);
+        if text != wanted && std::fs::write(&path, &wanted).is_ok() {
+            health::note(&format!("login item {} updated to keep Toolbox running", path.display()));
+            rewrote = true;
+        }
     }
+    rewrote
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+fn plist_label(text: &str) -> Option<String> {
+    let after = text.split("<key>Label</key>").nth(1)?;
+    let start = after.find("<string>")? + "<string>".len();
+    let end = after[start..].find("</string>")? + start;
+    Some(after[start..end].to_string()).filter(|l| !l.trim().is_empty())
+}
+
+/// The login item's launchd property list. See [`refresh_launch_agent`].
+pub fn login_item_plist(label: &str, exe: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>{label}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{exe}</string>
+    <string>{flag}</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>15</integer>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+  <key>AssociatedBundleIdentifiers</key>
+  <array>
+    <string>app.toolbox.desktop</string>
+  </array>
+</dict>
+</plist>
+"#,
+        label = xml_escape(label),
+        exe = xml_escape(exe),
+        flag = BACKGROUND_FLAG,
+    )
 }
 
 /// Show the main window and ask it to navigate (`app://navigate`).
@@ -442,24 +511,28 @@ pub fn on_run_event(app: &AppHandle, event: &RunEvent) {
 /// Window events of the `radial` window: focus loss hides it, a drop confirms the drag.
 pub fn on_radial_window_event(app: &AppHandle, event: &WindowEvent) {
     match event {
-        WindowEvent::Focused(true) => {
-            if let Ok(mut st) = STATE.lock() {
-                st.focused_once = true;
-            }
-        }
-        WindowEvent::Focused(false) => {
-            let hide = STATE.lock().map(|st| st.visible && !st.sticky && st.focused_once).unwrap_or(false);
-            if hide {
-                // The user clicked into another app: do not pull focus back from it.
-                window::hide(app, false);
-            }
-        }
+        WindowEvent::Focused(focused) => on_ring_focus(app, *focused),
         WindowEvent::DragDrop(tauri::DragDropEvent::Drop { .. }) => {
             if let Ok(mut st) = STATE.lock() {
                 st.drop_received = true;
             }
         }
         _ => {}
+    }
+}
+
+/// The ring took or lost the keyboard. Losing it after having had it means the user clicked
+/// into another app: hide, without pulling the focus back from that app.
+pub fn on_ring_focus(app: &AppHandle, focused: bool) {
+    if focused {
+        if let Ok(mut st) = STATE.lock() {
+            st.focused_once = true;
+        }
+        return;
+    }
+    let hide = STATE.lock().map(|st| st.visible && !st.sticky && st.focused_once).unwrap_or(false);
+    if hide {
+        window::hide(app, false);
     }
 }
 

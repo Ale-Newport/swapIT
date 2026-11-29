@@ -162,6 +162,11 @@ compress/trim/mute video, normalise audio, merge or compress PDFs, OCR, QR scann
 JSON ⇄ YAML/CSV/XML, Markdown → HTML/Word/EPUB — and the full app's other ~150 tools, found by typing and opened
 with the files already loaded.
 
+**What iLovePDF does, without uploading anything.** Merge Word documents into one `.docx`, or documents and PDFs
+into one PDF; make scanned PDFs searchable (OCR); split a PDF into pages; rotate, number, watermark, reorder;
+PDF → Word, PowerPoint, JPG, text or PDF/A; protect, unlock or repair. For photos: remove the background (macOS
+Vision), upscale 2×, crop, watermark.
+
 **Create from Finder.** *Text file*, *Markdown* (with meeting-notes, daily-note, to-do, README and blog-post
 templates; the file is named after your first heading), 14 file types in all, *Record audio* (live waveform, pause,
 M4A natively, MP3/WAV when FFmpeg is present), *Paste as file*, *Daily note*, *Text from screen* (drag over any text

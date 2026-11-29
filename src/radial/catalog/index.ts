@@ -8,6 +8,7 @@ import { flattenItems } from '../menu';
 import { awakeParts } from './awake';
 import { clipboardItems, createItems, newFileItems } from './create';
 import { convertItems } from './convert';
+import { documentMergeItems, imageExtraItems, pdfPageItems } from './documents';
 import { editItems } from './edit';
 import { extraItems } from './extras';
 import { textItems } from './text';
@@ -89,33 +90,41 @@ function imageRoot(input: CatalogInput, all: Map<string, RadialItem>, convert: R
   const resize = menu({
     id: 'menu:resize',
     label: 'Resize',
-    title: 'Make it smaller',
-    hint: 'Half, a quarter, or a width in pixels',
+    title: 'Smaller or bigger',
+    hint: 'Half, a quarter, a width in pixels, or 2×',
     icon: 'Scaling',
-    keywords: ['resize', 'scale', 'smaller', 'redimensionar'],
-    children: ['edit:resize-50', 'edit:resize-25', 'edit:resize-1920', 'edit:resize-1280'].map((id) => all.get(id)),
+    keywords: ['resize', 'scale', 'smaller', 'bigger', 'redimensionar'],
+    children: ['edit:resize-50', 'edit:resize-25', 'edit:resize-1920', 'edit:resize-1280', 'edit:upscale'].map((id) => all.get(id)),
   });
   const edit = menu({
     id: 'menu:edit',
     label: 'Edit',
     title: 'Rotate, mirror, black & white…',
     icon: 'Wand2',
-    keywords: ['edit', 'rotate', 'flip', 'mirror', 'exif', 'metadata', 'grayscale'],
-    children: ['edit:rotate-cw', 'edit:rotate-ccw', 'edit:flip', 'edit:grayscale', 'edit:strip'].map((id) => all.get(id)),
+    keywords: ['edit', 'rotate', 'flip', 'mirror', 'exif', 'metadata', 'grayscale', 'crop', 'watermark'],
+    children: ['edit:rotate-cw', 'edit:rotate-ccw', 'edit:flip', 'edit:grayscale', 'image:crop', 'image:watermark'].map((id) => all.get(id)),
+  });
+  const read = menu({
+    id: 'menu:read',
+    label: 'Read',
+    title: 'Text, QR codes and colours in it',
+    icon: 'ScanText',
+    keywords: ['ocr', 'qr', 'palette', 'colors'],
+    children: ['tool:ocr', 'tool:qr-scan', 'tool:palette'].map((id) => all.get(id)),
   });
   const extras = menu({
     id: 'menu:extras',
     label: 'Extras',
-    title: 'Data URL, wallpaper, checksum',
+    title: 'Metadata, data URL, wallpaper, checksum',
     icon: 'Sparkles',
-    children: ['tool:base64', 'tool:wallpaper', 'tool:hash'].map((id) => all.get(id)),
+    children: ['edit:strip', ...(input.files.length === 1 ? ['tool:base64', 'tool:wallpaper', 'tool:hash'] : [])].map((id) => all.get(id)),
   });
   const more = menu({
     id: 'menu:more',
     label: 'More',
     title: 'More things to do with this image',
     icon: 'Ellipsis',
-    children: [otherFormats, edit, all.get('tool:ocr'), all.get('tool:qr-scan'), all.get('tool:palette'), input.files.length === 1 ? extras : null],
+    children: [all.get('image:cutout'), otherFormats, edit, read, extras],
   });
   return compact([...formats, all.get('edit:compress'), resize, more]);
 }
@@ -176,26 +185,67 @@ function audioRoot(all: Map<string, RadialItem>, convert: RadialItem[]): RadialI
   return compact([...formats, all.get('edit:normalize'), all.get('edit:audio-small'), more]);
 }
 
-function pdfRoot(all: Map<string, RadialItem>): RadialItem[] {
-  const lead = compact([all.get('pdf:merge'), all.get('pdf:compress'), all.get('convert:png'), all.get('convert:txt'), all.get('tool:ocr'), all.get('convert:docx')]).slice(0, 5);
-  const shown = new Set(lead.map((i) => i.id));
+/**
+ * PDFs get what iLovePDF puts first — merge, split, compress, to Word, to JPG, OCR — with the
+ * rest (rotate, page numbers, watermark, PowerPoint, PDF/A, protect, unlock, repair) one ring away.
+ */
+function pdfRoot(input: CatalogInput, all: Map<string, RadialItem>): RadialItem[] {
+  const pick = (ids: string[]) => ids.map((id) => all.get(id));
+  const many = input.files.length > 1;
+  const split = menu({
+    id: 'menu:split',
+    label: 'Split',
+    title: 'Split, extract or reorder pages',
+    icon: 'Split',
+    keywords: ['split', 'pages', 'extract', 'dividir'],
+    children: pick(['pdf:split-pages', 'pdf:split', 'pdf:organize']),
+  });
+  const pages = menu({
+    id: 'menu:pdf-edit',
+    label: 'Edit',
+    title: 'Rotate, number, watermark',
+    icon: 'Wand2',
+    keywords: ['edit', 'rotate', 'page numbers', 'watermark', 'editar'],
+    children: pick(['pdf:rotate-cw', 'pdf:rotate-ccw', 'pdf:rotate-180', 'pdf:numbers', 'pdf:watermark']),
+  });
+  const formats = menu({
+    id: 'menu:formats',
+    label: 'Other formats',
+    title: 'PowerPoint, PNG, text, PDF/A',
+    icon: 'Repeat',
+    keywords: ['convert', 'format', 'powerpoint', 'pptx', 'png', 'text', 'pdfa'],
+    children: pick(['convert:pptx', 'convert:png', 'convert:txt', 'pdf:pdfa']),
+  });
+  const security = menu({
+    id: 'menu:security',
+    label: 'Protect',
+    title: 'Add or remove protection',
+    icon: 'Lock',
+    keywords: ['password', 'protect', 'unlock', 'encrypt', 'decrypt', 'proteger', 'desbloquear'],
+    children: pick(['pdf:protect', 'pdf:unlock']),
+  });
   const more = menu({
     id: 'menu:more',
     label: 'More',
     title: 'More things to do with this PDF',
     icon: 'Ellipsis',
-    children: ['pdf:compress-max', 'convert:jpg', 'convert:docx', 'tool:ocr', 'pdf:split', 'pdf:protect']
-      .filter((id) => !shown.has(id))
-      .map((id) => all.get(id))
-      .slice(0, 6),
+    children: [many ? split : null, pages, formats, security, all.get('pdf:compress-max'), all.get('pdf:repair')],
   });
-  return compact([...lead, more]);
+  return compact([
+    many ? all.get('pdf:merge') : split,
+    all.get('pdf:compress'),
+    all.get('convert:docx'),
+    all.get('convert:jpg'),
+    all.get('pdf:ocr'),
+    more,
+  ]);
 }
 
-function documentRoot(convert: RadialItem[]): RadialItem[] {
+function documentRoot(convert: RadialItem[], merges: RadialItem[]): RadialItem[] {
   const order = ['pdf', 'docx', 'txt', 'md', 'html'];
   const sorted = [...convert].sort((a, b) => rank(order, a) - rank(order, b));
-  const lead = preferAvailable(sorted, 5);
+  // Several documents: merging them is what people came for.
+  const lead = [...merges, ...preferAvailable(sorted, 5 - merges.length)];
   const shown = new Set(lead.map((i) => i.id));
   const more = menu({
     id: 'menu:formats',
@@ -231,9 +281,12 @@ function textRoot(files: FileInfo[], text: RadialItem[]): RadialItem[] {
 }
 
 /** Pick the right first ring for what is selected. */
-function filesRoot(input: CatalogInput, parts: { all: Map<string, RadialItem>; convert: RadialItem[]; text: RadialItem[]; tools: RadialItem[] }): RadialItem[] {
+function filesRoot(
+  input: CatalogInput,
+  parts: { all: Map<string, RadialItem>; convert: RadialItem[]; text: RadialItem[]; tools: RadialItem[]; merges: RadialItem[] },
+): RadialItem[] {
   const { files } = input;
-  const { all, convert, text, tools } = parts;
+  const { all, convert, text, tools, merges } = parts;
   const kinds = new Set(files.map((f) => f.kind));
   const only = kinds.size === 1 ? [...kinds][0] : null;
 
@@ -247,9 +300,9 @@ function filesRoot(input: CatalogInput, parts: { all: Map<string, RadialItem>; c
     case 'audio':
       return audioRoot(all, convert);
     case 'pdf':
-      return pdfRoot(all);
+      return pdfRoot(input, all);
     case 'document':
-      return documentRoot(convert);
+      return documentRoot(convert, merges);
     case 'archive':
       return tools.slice(0, 6);
     case 'folder':
@@ -259,8 +312,9 @@ function filesRoot(input: CatalogInput, parts: { all: Map<string, RadialItem>; c
     case 'code':
       return textRoot(files, text);
     default:
-      // A mix, or something with no converter of its own: the common conversions, then the checksum.
-      return compact([...preferAvailable(convert, 4), all.get('tool:hash')]);
+      // A mix, or something with no converter of its own: the common conversions, then the
+      // checksum. PDFs and documents together can become one PDF.
+      return compact([...merges, ...preferAvailable(convert, 4 - merges.length), all.get('tool:hash')]);
   }
 }
 
@@ -350,9 +404,12 @@ export function buildMenu(args: BuildArgs): MenuModel {
   const text = textItems(input);
   const edit = editItems(input);
   const toolSet = toolItems(input);
-  const all = byId([...convert, ...text, ...edit, ...toolSet]);
-  const standard = filesRoot(input, { all, convert, text, tools: toolSet });
-  const candidates = leaves([...standard, ...convert, ...text, ...edit, ...toolSet]);
+  const pdfPages = pdfPageItems(input);
+  const merges = documentMergeItems(input);
+  const imageExtras = imageExtraItems(input);
+  const all = byId([...convert, ...text, ...edit, ...toolSet, ...pdfPages, ...imageExtras]);
+  const standard = filesRoot(input, { all, convert, text, tools: toolSet, merges });
+  const candidates = leaves([...standard, ...convert, ...text, ...edit, ...pdfPages, ...merges, ...imageExtras, ...toolSet]);
   const root = applyLayout(standard, candidates, layout);
 
   // Everything the rings do not show is still one search away.
@@ -361,6 +418,9 @@ export function buildMenu(args: BuildArgs): MenuModel {
     ...convert,
     ...text,
     ...edit,
+    ...pdfPages,
+    ...merges,
+    ...imageExtras,
     ...toolSet,
     ...extraItems(input),
     ...create,

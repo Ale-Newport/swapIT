@@ -50,6 +50,17 @@ const IMAGE_EDITS: ImageEdit[] = [
     ops: (ext) => ({ format: keepFormat(ext), resize: { mode: 'percent', percent: 50 } }),
   },
   {
+    id: 'edit:upscale',
+    label: 'Upscale 2×',
+    glyph: '2×',
+    title: 'Upscale to 200%',
+    hint: 'Twice the width and height, smoothly resampled',
+    icon: 'Maximize2',
+    suffix: '-2x',
+    keywords: ['upscale', 'enlarge', 'bigger', 'increase resolution', 'ampliar', 'agrandar', 'aumentar'],
+    ops: (ext) => ({ format: keepFormat(ext), resize: { mode: 'percent', percent: 200, allowUpscale: true } }),
+  },
+  {
     id: 'edit:resize-25',
     label: 'Quarter size',
     glyph: '25%',

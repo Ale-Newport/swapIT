@@ -8,7 +8,7 @@ import { hitSlot, type Point } from './geometry';
 import { assumeLayout, forgetLayout, ringLayout } from './layout';
 import { searchItems, visibleItems } from './menu';
 import type { RadialItem, RadialOpenPayload } from './model';
-import { radialReady } from './native';
+import { radialAck, radialReady } from './native';
 import { slotCount } from './Ring';
 import { appearance, binsNow, clearHudTimer, closeRadial, loadBins, resetAfterHide, runItem, showCard, showRing } from './runner';
 import { radial } from './store';
@@ -76,6 +76,8 @@ function rebuild(): void {
 
 /** Start (or restart) a session from the native `radial://open` event. */
 export async function openSession(payload: RadialOpenPayload): Promise<void> {
+  // Tell the native side at once that this page is alive; it reloads a page that stays silent.
+  void radialAck(payload.id).catch(() => undefined);
   const mine = ++sequence;
   clearHudTimer();
   resetAfterHide();

@@ -143,6 +143,15 @@ const PDF_TARGETS: ConversionTarget[] = [
     quality: 'none',
     note: 'LibreOffice re-flows the page, so complex layouts can shift.',
   },
+  {
+    ext: 'pptx',
+    label: 'PowerPoint',
+    engine: 'LibreOffice',
+    requires: ['soffice'],
+    command: 'convert_document',
+    quality: 'none',
+    note: 'Each page becomes a slide.',
+  },
 ];
 
 const DOCUMENT_TARGETS: ConversionTarget[] = [

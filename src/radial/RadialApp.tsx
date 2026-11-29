@@ -15,7 +15,7 @@ import {
   step,
 } from './session';
 import { closeRadial, loadBins, resetAfterHide } from './runner';
-import { onRadialDragEnded, onRadialHidden, onRadialOpen, onRadialReleased, onRadialWatch, radialLastOpen } from './native';
+import { onRadialDragEnded, onRadialHidden, onRadialOpen, onRadialPing, onRadialReleased, onRadialWatch, radialLastOpen, radialPong } from './native';
 import { handleWatchEvent } from './watch';
 import { radial, useRadial } from './store';
 import { CoreView } from './ui/CoreView';
@@ -44,6 +44,7 @@ function useNativeWiring(): void {
     };
 
     keep(onRadialOpen((payload) => void openSession(payload)));
+    keep(onRadialPing((nonce) => void radialPong(nonce).catch(() => undefined)));
     // Cold start: the first show can fire before this webview finished loading.
     void radialLastOpen()
       .then((payload) => {

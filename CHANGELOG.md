@@ -11,6 +11,26 @@ All notable changes to Toolbox are documented here. The format follows
 - **Keep awake** in the radial menu (*More › Keep awake*): keep the Mac on for 30 minutes, 1, 2,
   4 or 8 hours, or until you stop it. It uses `caffeinate`, lets the screen turn off, and with
   the Mac plugged in it keeps running with the lid closed. It ends when Toolbox quits.
+- **iLovePDF / iLoveIMG actions in the radial menu**, all done on the Mac:
+  - *Word:* merge several Word (or ODT, RTF, DOC…) documents into one `.docx`, each starting on
+    a new page with the first one's styles; combine documents and PDFs into one PDF.
+  - *PDF:* make scans searchable (OCR, the original pages untouched), split into single pages,
+    rotate, add page numbers, PDF → PowerPoint, PDF/A for archiving, repair a damaged file,
+    remove restrictions; watermark and organise pages open their tools.
+  - *Images:* remove the background (macOS Vision, a transparent PNG), upscale 2×, crop and
+    watermark.
+
+### Fixed
+
+- **The shortcut no longer stops opening the ring** after the Mac has been idle, asleep or
+  under memory pressure. macOS suspended (and could end) the hidden ring's web process; it now
+  stays awake, is reloaded if it ever dies, every open is acknowledged and retried on a fresh
+  page if it is not, and the shortcuts are re-registered when the Mac wakes. Details go to
+  `~/Library/Logs/Toolbox/radial.log`.
+- **The ring opens over full-screen apps again**, and the shortcut no longer leaves an invisible
+  ring holding the keyboard there: the ring now lives in a panel of its own.
+- **Open at login keeps Toolbox running:** the login item now restarts Toolbox if it ever
+  crashes or is killed (not after Quit), and runs it as an interactive app.
 
 ## [0.2.0] — 2026-11-20
 

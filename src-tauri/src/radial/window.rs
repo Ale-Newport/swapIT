@@ -15,7 +15,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use serde::Deserialize;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::OnceLock;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -30,6 +30,11 @@ static READY: AtomicBool = AtomicBool::new(false);
 
 pub fn is_ready() -> bool {
     READY.load(Ordering::SeqCst)
+}
+
+/// The page is (re)loading: shows wait for it instead of talking to nobody.
+pub fn mark_loading() {
+    READY.store(false, Ordering::SeqCst);
 }
 
 /// A layout request from the frontend (`radial_set_layout`) — also the default ring.
@@ -78,8 +83,10 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .resizable(false)
         .accept_first_mouse(true)
         .visible_on_all_workspaces(true)
-        .on_page_load(|_webview, payload| {
-            if let tauri::webview::PageLoadEvent::Finished = payload.event() {
+        .on_page_load(|_webview, payload| match payload.event() {
+            // A reload (see `health`) starts over: nothing may be sent to a page still loading.
+            tauri::webview::PageLoadEvent::Started => mark_loading(),
+            tauri::webview::PageLoadEvent::Finished => {
                 // React registers its listeners a beat after the load event.
                 std::thread::spawn(|| {
                     std::thread::sleep(std::time::Duration::from_millis(450));
@@ -90,71 +97,132 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
 
     let ptr = window.ns_window()? as *mut NSWindow;
-    if let Some(ns) = unsafe { Retained::retain(ptr) } {
-        PANEL.store(into_panel(&ns), Ordering::SeqCst);
-        if is_panel() {
-            hide_on_outside_click(app);
-        }
-        configure(&ns);
-        super::glass::install(&ns, mtm());
+    if let Some(tao) = unsafe { Retained::retain(ptr) } {
+        let mtm = mtm();
+        let ring = match host_in_panel(&tao, mtm) {
+            Ok(panel) => {
+                PANEL.store(true, Ordering::SeqCst);
+                hide_on_outside_click(app);
+                follow_key_state(app, &panel);
+                panel
+            }
+            Err(why) => {
+                super::health::note(&format!("the ring could not get its own panel, so it will not show over full-screen apps: {why}"));
+                tao
+            }
+        };
+        configure(&ring);
+        super::glass::install(&ring, mtm);
+        // The ring window lives as long as the app: keep one reference for `ns_window`.
+        RING.store(Retained::into_raw(ring), Ordering::SeqCst);
         // Render the default ring mask now so the first show is instant.
-        let ring = LayoutArgs::default_ring();
+        let shape = LayoutArgs::default_ring();
         let appearance = RadialConfig::load().theme;
-        super::glass::apply(&ring.shape, ring.width, ring.height, appearance, 2.0);
+        super::glass::apply(&shape.shape, shape.width, shape.height, appearance, 2.0);
     }
     Ok(())
 }
 
 // ------------------------------------------------------------------ non-activating panel
 
-/// Set when the window was turned into a non-activating panel (see [`into_panel`]).
+/// Set when the ring lives in its own non-activating panel (see [`host_in_panel`]).
 static PANEL: AtomicBool = AtomicBool::new(false);
+
+/// The window the ring is shown in: the panel, or tao's window if the panel could not be made.
+static RING: AtomicPtr<NSWindow> = AtomicPtr::new(std::ptr::null_mut());
 
 fn is_panel() -> bool {
     PANEL.load(Ordering::SeqCst)
 }
 
-/// `canBecomeKeyWindow`: like tao's own window class, answer from the `focusable` ivar.
-extern "C-unwind" fn focusable(this: &AnyObject, _: Sel) -> Bool {
-    match this.class().instance_variable(c"focusable") {
-        Some(ivar) => unsafe { *ivar.load::<Bool>(this) },
-        None => Bool::YES,
-    }
+/// `canBecomeKeyWindow`: the ring takes the keyboard (typing filters it). A borderless panel
+/// would otherwise say no.
+extern "C-unwind" fn yes(_this: &AnyObject, _: Sel) -> Bool {
+    Bool::YES
 }
 
-/// `NSPanel` plus the one instance variable tao's window class adds, so a tao window can
-/// become one in place.
+/// `canBecomeMainWindow`: a floating panel never becomes the app's main window.
+extern "C-unwind" fn no(_this: &AnyObject, _: Sel) -> Bool {
+    Bool::NO
+}
+
 fn panel_class() -> Option<&'static AnyClass> {
     static CLASS: OnceLock<Option<&'static AnyClass>> = OnceLock::new();
     *CLASS.get_or_init(|| {
         let mut builder = ClassBuilder::new(c"ToolboxRadialPanel", AnyClass::get(c"NSPanel")?)?;
-        builder.add_ivar::<Bool>(c"focusable");
-        unsafe { builder.add_method(sel!(canBecomeKeyWindow), focusable as extern "C-unwind" fn(_, _) -> _) };
+        unsafe {
+            builder.add_method(sel!(canBecomeKeyWindow), yes as extern "C-unwind" fn(_, _) -> _);
+            builder.add_method(sel!(canBecomeMainWindow), no as extern "C-unwind" fn(_, _) -> _);
+        }
         Some(builder.register())
     })
 }
 
-/// Turn the tao window into a non-activating `NSPanel`; `false` (window left alone) if the
-/// layouts do not line up.
+/// Move the ring's views (tao's content view, with the web view in it) into a non-activating
+/// `NSPanel` of our own, and leave tao's window empty and hidden for good.
 ///
-/// A plain window never reached another app's full-screen Space, whatever its level and
-/// collection behaviour (`isOnActiveSpace` stayed false), and activating the app only sends
-/// macOS looking for the app's own Space. A panel that does not activate its app can sit
-/// there and still be key, so typing works. AppKit silently drops `NonactivatingPanel` from a
-/// plain `NSWindow`, and tao creates plain windows, so the class is swapped. The swap is a
-/// bare `isa` change, safe only because the panel class has the same instance size and the
-/// same `focusable` ivar offset as tao's; both are checked.
-fn into_panel(win: &NSWindow) -> bool {
-    let Some(panel) = panel_class() else { return false };
-    let current = win.class();
-    let offset = |class: &AnyClass| class.instance_variable(c"focusable").map(|ivar| ivar.offset());
-    let compatible = offset(current).is_some()
-        && offset(current) == offset(panel)
-        && current.instance_size() == panel.instance_size();
-    if compatible {
-        unsafe { objc2::ffi::object_setClass(win as *const NSWindow as *mut AnyObject, panel) };
+/// Only a panel that does not activate its app can appear on another app's full-screen Space
+/// and still take the keyboard; a plain window there either stays on its own Space (nothing
+/// appears) or, once the app is activated, sends macOS looking for the app's Space — while the
+/// ring, invisible, swallows the keys. AppKit only honours `NonactivatingPanel` on an `NSPanel`,
+/// and tao creates plain windows. Changing the class of tao's window in place is not an option:
+/// WebKit observes the window it is in (KVO), so its class is a KVO subclass by then. Moving the
+/// views is the supported way — WebKit re-attaches to whatever window its view moves into.
+fn host_in_panel(tao: &NSWindow, mtm: MainThreadMarker) -> Result<Retained<NSWindow>, String> {
+    use objc2::msg_send;
+    use objc2::rc::Allocated;
+    use objc2_app_kit::{NSBackingStoreType, NSColor, NSView};
+    use objc2_foundation::NSObjectProtocol;
+
+    let class = panel_class().ok_or("NSPanel could not be subclassed")?;
+    let content = tao.contentView().ok_or("the ring window has no content view")?;
+    let style = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
+    let panel: Retained<NSWindow> = unsafe {
+        let alloc: Allocated<NSWindow> = msg_send![class, alloc];
+        let made: Option<Retained<NSWindow>> = msg_send![
+            alloc,
+            initWithContentRect: tao.frame(),
+            styleMask: style,
+            backing: NSBackingStoreType::Buffered,
+            defer: false
+        ];
+        made.ok_or("the panel could not be created")?
+    };
+    unsafe {
+        panel.setReleasedWhenClosed(false);
+        let _: () = msg_send![&*panel, setFloatingPanel: true];
+        let _: () = msg_send![&*panel, setBecomesKeyOnlyIfNeeded: false];
     }
-    compatible
+    panel.setBackgroundColor(Some(&NSColor::clearColor()));
+    panel.setAcceptsMouseMovedEvents(true);
+
+    tao.setContentView(Some(&NSView::new(mtm)));
+    panel.setContentView(Some(&content));
+    // Typing goes to the page.
+    if let Some(web_class) = AnyClass::get(c"WKWebView") {
+        for view in content.subviews().iter() {
+            if view.isKindOfClass(web_class) {
+                panel.makeFirstResponder(Some(&view));
+            }
+        }
+    }
+    Ok(panel)
+}
+
+/// tao no longer sees the ring's focus (it lives in our panel now): report key changes the
+/// way `WindowEvent::Focused` did.
+fn follow_key_state(app: &AppHandle, panel: &NSWindow) {
+    use objc2_app_kit::{NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification};
+    use objc2_foundation::{NSNotification, NSNotificationCenter};
+    let center = NSNotificationCenter::defaultCenter();
+    let names = unsafe { [(NSWindowDidBecomeKeyNotification, true), (NSWindowDidResignKeyNotification, false)] };
+    for (name, focused) in names {
+        let handle = app.clone();
+        let block = RcBlock::new(move |_note: NonNull<NSNotification>| super::on_ring_focus(&handle, focused));
+        let observer: &AnyObject = panel.as_ref();
+        let token = unsafe { center.addObserverForName_object_queue_usingBlock(Some(name), Some(observer), None, &block) };
+        std::mem::forget(token);
+    }
 }
 
 /// A panel that does not activate its app is not deactivated when the user clicks another
@@ -163,7 +231,7 @@ fn into_panel(win: &NSWindow) -> bool {
 fn hide_on_outside_click(app: &AppHandle) {
     let handle = app.clone();
     let on_click = RcBlock::new(move |_event: NonNull<NSEvent>| {
-        // Same condition as the blur-hide in `on_radial_window_event`.
+        // Same condition as the blur-hide in `on_ring_focus`.
         let outside = STATE.lock().map(|st| st.visible && !st.sticky && st.focused_once).unwrap_or(false);
         if outside {
             hide(&handle, false);
@@ -186,13 +254,14 @@ fn configure(win: &NSWindow) {
     win.setHasShadow(false);
     win.setOpaque(false);
     win.setMovable(false);
-    if is_panel() {
-        // Key without activating the app: typing works, the app underneath keeps its place.
-        win.setStyleMask(win.styleMask() | NSWindowStyleMask::NonactivatingPanel);
-    }
 }
 
+/// The window the ring is shown in (see [`RING`]). Main thread.
 pub fn ns_window(app: &AppHandle) -> Option<Retained<NSWindow>> {
+    let ring = RING.load(Ordering::SeqCst);
+    if !ring.is_null() {
+        return unsafe { Retained::retain(ring) };
+    }
     let window = app.get_webview_window(LABEL)?;
     let ptr = window.ns_window().ok()? as *mut NSWindow;
     unsafe { Retained::retain(ptr) }
@@ -321,25 +390,31 @@ pub fn present(app: &AppHandle, req: ShowRequest) {
     let _ = app.emit_to(LABEL, "radial://open", &payload);
 
     if req.activate {
-        // A panel takes the keyboard without the app being activated; activating as well would
-        // make macOS look for the app's own Space when a full-screen app is in front.
-        if !is_panel() {
-            let ns_app = NSApplication::sharedApplication(mtm);
-            #[allow(deprecated)]
-            ns_app.activateIgnoringOtherApps(true);
-        }
+        let ns_app = NSApplication::sharedApplication(mtm);
+        // The window server hands keystrokes to the active app only, even when a non-activating
+        // panel of another app is key, so Toolbox is activated for the ring to be typed into. The
+        // panel joins every Space, full-screen ones included, so activating does not send macOS to
+        // another Space; the previous app gets the focus back when the ring closes (`hide`).
+        #[allow(deprecated)]
+        ns_app.activateIgnoringOtherApps(true);
         win.makeKeyAndOrderFront(None);
     } else {
         // Drag mode: do not steal the focus from the app the user is dragging out of.
         win.orderFrontRegardless();
     }
 
-    // Safety net: if the webview never answers, reveal anyway rather than leave nothing on screen.
+    // Safety net: a page that is merely slow to paint is revealed after a short grace period;
+    // a page that never even received the open is dead or hung, and is brought back (`health`).
     let (handle, session) = (app.clone(), payload.id);
     std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(READY_GRACE_MS));
-        let h = handle.clone();
-        let _ = h.run_on_main_thread(move || reveal(&handle, session));
+        let grace = std::time::Duration::from_millis(READY_GRACE_MS);
+        std::thread::sleep(grace);
+        if super::health::wait_for_ack(session, super::health::ACK_LIMIT.saturating_sub(grace)) {
+            let h = handle.clone();
+            let _ = h.run_on_main_thread(move || reveal(&handle, session));
+        } else {
+            super::health::heal(&handle, session);
+        }
     });
 
     if payload.trigger == super::Trigger::Drag {
@@ -436,9 +511,9 @@ pub fn set_layout(app: &AppHandle, layout: LayoutArgs) {
     STATE.lock().expect("radial state poisoned").sticky = layout.sticky;
 }
 
-/// Whether the ring window is actually ordered in, whatever the bookkeeping says.
+/// Whether the ring window is actually ordered in, whatever the bookkeeping says. Main thread.
 pub fn is_on_screen(app: &AppHandle) -> bool {
-    app.get_webview_window(LABEL).and_then(|w| w.is_visible().ok()).unwrap_or(false)
+    ns_window(app).is_some_and(|w| w.isVisible())
 }
 
 pub fn is_visible() -> bool {

@@ -4,7 +4,7 @@ import { Field, Segmented, Switch } from '@/components/ui';
 import { useSettings } from '@/core/settings';
 import { DEFAULT_SHORTCUTS, formatAccelerator, type ShortcutId } from './accelerator';
 import type { RadialStatus } from './model';
-import { radialStatus } from './native';
+import { radialHardenLoginItem, radialStatus } from './native';
 import { ShortcutRecorder } from './ShortcutRecorder';
 
 /**
@@ -22,6 +22,8 @@ export function useLaunchAtLogin(): [boolean, (next: boolean) => Promise<void>] 
     setEnabled(next);
     try {
       await (next ? enableAutostart() : disableAutostart());
+      // Turn the plain login item into one that restarts Toolbox if it ever crashes.
+      if (next) await radialHardenLoginItem().catch(() => false);
     } catch {
       // macOS can refuse to register the login item; show what is really the case.
       setEnabled(await autostartEnabled().catch(() => false));

@@ -32,6 +32,11 @@ export interface ShowArgs {
 export const radialShow = (args: ShowArgs) => call<void>('radial_show', { args });
 /** The overlay has painted this session; until now the native window is kept transparent. */
 export const radialReady = (session: number) => call<void>('radial_ready', { session });
+/** The page received this session — sent first, before any slow work, so the native side knows the page is alive. */
+export const radialAck = (session: number) => call<void>('radial_ack', { session });
+export const radialPong = (nonce: number) => call<void>('radial_pong', { nonce });
+/** Make a freshly enabled login item one that keeps Toolbox running (restarted if it ever crashes). */
+export const radialHardenLoginItem = () => (isTauri() ? call<boolean>('radial_harden_login_item') : Promise.resolve(false));
 export const radialHide = (restoreFocus = true) => call<void>('radial_hide', { restoreFocus });
 /** Release the global shortcuts while a new one is being recorded, so pressing one does not fire it. */
 export const radialSuspendShortcuts = (suspended: boolean) =>
@@ -53,6 +58,9 @@ export const requestAutomationPermission = () => call<'granted' | 'denied'>('req
 export const onRadialOpen = (fn: (payload: RadialOpenPayload) => void): Promise<UnlistenFn> =>
   listen<RadialOpenPayload>('radial://open', (e) => fn(e.payload));
 export const onRadialReleased = (fn: () => void): Promise<UnlistenFn> => listen('radial://released', () => fn());
+/** A health check from the native side while the ring is hidden; answer with `radialPong`. */
+export const onRadialPing = (fn: (nonce: number) => void): Promise<UnlistenFn> =>
+  listen<{ nonce: number }>('radial://ping', (e) => fn(e.payload.nonce));
 export const onRadialHidden = (fn: () => void): Promise<UnlistenFn> => listen('radial://hidden', () => fn());
 export const onRadialDragEnded = (fn: () => void): Promise<UnlistenFn> =>
   listen('radial://drag-ended', () => fn());

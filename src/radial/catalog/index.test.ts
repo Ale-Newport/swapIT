@@ -98,6 +98,8 @@ const scenarios: Array<[string, FileInfo[]]> = [
   ['a folder', [file('Photos', 'folder')]],
   ['an archive', [file('a.zip', 'archive')]],
   ['mixed kinds', [file('a.png', 'image'), file('b.mp4', 'video')]],
+  ['two Word documents', [file('a.docx', 'document'), file('b.docx', 'document')]],
+  ['Word and PDF', [file('a.docx', 'document'), file('b.pdf', 'pdf')]],
   ['something unknown', [file('a.dmg', 'other')]],
   ['nothing', []],
 ];
@@ -162,10 +164,17 @@ describe('an image', () => {
 
   it('keeps everything else one tap away, in sub-rings', () => {
     const menu = build([file('a.png', 'image')]);
-    expect(menuOf(menu, 'menu:resize')?.children?.map((i) => i.id)).toEqual(['edit:resize-50', 'edit:resize-25', 'edit:resize-1920', 'edit:resize-1280']);
+    expect(menuOf(menu, 'menu:resize')?.children?.map((i) => i.id)).toEqual(['edit:resize-50', 'edit:resize-25', 'edit:resize-1920', 'edit:resize-1280', 'edit:upscale']);
     expect(reachable(menu)).toEqual(
       expect.arrayContaining(['edit:rotate-cw', 'edit:grayscale', 'edit:strip', 'tool:ocr', 'tool:qr-scan', 'tool:palette', 'convert:avif', 'convert:tiff']),
     );
+  });
+
+  it('does what iLoveIMG does: cut out the subject, upscale, crop, watermark', () => {
+    const menu = build([file('a.png', 'image')]);
+    expect(menuOf(menu, 'menu:more')?.children?.[0].id).toBe('image:cutout');
+    expect(reachable(menu)).toEqual(expect.arrayContaining(['image:cutout', 'edit:upscale', 'image:crop', 'image:watermark']));
+    expect(searchItems(menu.pool, 'quitar fondo').map((i) => i.id)).toContain('image:cutout');
   });
 
   it('lets you type your way to anything, including what no ring shows', () => {
@@ -175,6 +184,61 @@ describe('an image', () => {
     expect(searchItems(menu.pool, 'qr').map((i) => i.id)).toContain('tool:qr-scan');
     // The full app's tools are searchable too.
     expect(poolIds(menu).some((id) => id.startsWith('toolbox:'))).toBe(true);
+  });
+});
+
+describe('PDFs, like iLovePDF', () => {
+  it('one PDF: split, compress, Word, JPG, OCR, and the rest under More', () => {
+    const menu = build([file('a.pdf', 'pdf')]);
+    expect(rootIds(menu)).toEqual(['menu:split', 'pdf:compress', 'convert:docx', 'convert:jpg', 'pdf:ocr', 'menu:more']);
+    expect(menuOf(menu, 'menu:split')?.children?.map((i) => i.id)).toEqual(['pdf:split-pages', 'pdf:split', 'pdf:organize']);
+  });
+
+  it('several PDFs: merge comes first and split moves under More', () => {
+    const menu = build([file('a.pdf', 'pdf'), file('b.pdf', 'pdf')]);
+    expect(rootIds(menu)[0]).toBe('pdf:merge');
+    expect(menuOf(menu, 'menu:more')?.children?.map((i) => i.id)).toContain('menu:split');
+  });
+
+  it('reaches every PDF action within the rings', () => {
+    const ids = reachable(build([file('a.pdf', 'pdf')]));
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        'pdf:rotate-cw', 'pdf:rotate-ccw', 'pdf:rotate-180', 'pdf:numbers', 'pdf:watermark', 'pdf:organize', 'pdf:split-pages',
+        'convert:pptx', 'convert:png', 'convert:txt', 'pdf:pdfa', 'pdf:protect', 'pdf:unlock', 'pdf:compress-max', 'pdf:repair',
+      ]),
+    );
+  });
+
+  it('dims OCR when Tesseract is missing, and says so', () => {
+    const menu = build([file('a.pdf', 'pdf')], { ...ALL, tesseract: false });
+    expect(menu.root.find((i) => i.id === 'pdf:ocr')?.unavailable).toMatch(/Tesseract/);
+  });
+});
+
+describe('Word documents', () => {
+  it('two Word files: merge into Word, or into one PDF, first', () => {
+    const menu = build([file('a.docx', 'document'), file('b.docx', 'document')]);
+    expect(rootIds(menu).slice(0, 2)).toEqual(['doc:merge', 'doc:merge-pdf']);
+    expect(searchItems(menu.pool, 'unir word').map((i) => i.id)).toContain('doc:merge');
+  });
+
+  it('a single document has nothing to merge', () => {
+    const ids = poolIds(build([file('a.docx', 'document')]));
+    expect(ids).not.toContain('doc:merge');
+    expect(ids).not.toContain('doc:merge-pdf');
+  });
+
+  it('Word plus PDF: only one PDF makes sense', () => {
+    const menu = build([file('a.docx', 'document'), file('b.pdf', 'pdf')]);
+    expect(rootIds(menu)[0]).toBe('doc:merge-pdf');
+    expect(poolIds(menu)).not.toContain('doc:merge');
+  });
+
+  it('slides and spreadsheets are combined as PDF, never merged as Word', () => {
+    const menu = build([file('a.pptx', 'document'), file('b.xlsx', 'document')]);
+    expect(poolIds(menu)).toContain('doc:merge-pdf');
+    expect(poolIds(menu)).not.toContain('doc:merge');
   });
 });
 

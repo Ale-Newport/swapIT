@@ -38,6 +38,9 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec![radial::BACKGROUND_FLAG]),
         ))
+        // macOS may end a web page's process (memory pressure, a crash): reload it instead of
+        // leaving a blank window, and for the ring a shortcut that seems dead.
+        .on_web_content_process_terminate(radial::health::web_process_terminated)
         .setup(|app| {
             #[cfg(target_os = "macos")]
             {
@@ -160,6 +163,12 @@ pub fn run() {
             cmd::quick::file_thumbnail,
             cmd::quick::read_text_file,
             cmd::quick::default_folders,
+            // documents (iLovePDF-style actions)
+            cmd::docs::merge_documents,
+            cmd::docs::pdf_ocr,
+            cmd::docs::pdf_to_pdfa,
+            cmd::docs::repair_pdf,
+            cmd::docs::remove_background,
             // keep awake (caffeinate)
             cmd::awake::keep_awake_start,
             cmd::awake::keep_awake_stop,
@@ -168,6 +177,9 @@ pub fn run() {
             radial::commands::radial_show,
             radial::commands::radial_hide,
             radial::commands::radial_ready,
+            radial::commands::radial_ack,
+            radial::commands::radial_pong,
+            radial::commands::radial_harden_login_item,
             radial::commands::radial_suspend_shortcuts,
             radial::commands::radial_release_focus,
             radial::commands::radial_set_layout,

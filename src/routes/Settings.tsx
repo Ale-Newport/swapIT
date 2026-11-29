@@ -1,4 +1,3 @@
-import { disable as disableAutostart, enable as enableAutostart, isEnabled as autostartEnabled } from '@tauri-apps/plugin-autostart';
 import { open } from '@tauri-apps/plugin-dialog';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -6,7 +5,7 @@ import { appPaths, checkBinaries, installInstructions, type AppPaths } from '@/c
 import { usePrefs } from '@/core/prefs';
 import { useSettings } from '@/core/settings';
 import type { BinaryStatus } from '@/core/types';
-import { ShortcutFields, WhereItLives, useRadialStatus } from '@/radial/SettingsBlocks';
+import { ShortcutFields, WhereItLives, useLaunchAtLogin, useRadialStatus } from '@/radial/SettingsBlocks';
 import {
   Alert,
   Badge,
@@ -119,7 +118,7 @@ export function SettingsPage() {
   const [binaries, setBinaries] = useState<BinaryStatus[]>([]);
   const [loadingBinaries, setLoadingBinaries] = useState(true);
   const [paths, setPaths] = useState<AppPaths | null>(null);
-  const [launchAtLogin, setLaunchAtLogin] = useState(false);
+  const [launchAtLogin, toggleLaunchAtLogin] = useLaunchAtLogin();
   const radialStatus = useRadialStatus();
   const navigate = useNavigate();
 
@@ -135,18 +134,7 @@ export function SettingsPage() {
   useEffect(() => {
     void refreshBinaries();
     void appPaths().then(setPaths).catch(() => undefined);
-    void autostartEnabled().then(setLaunchAtLogin).catch(() => undefined);
   }, []);
-
-  const toggleLaunchAtLogin = async (next: boolean) => {
-    setLaunchAtLogin(next);
-    try {
-      await (next ? enableAutostart() : disableAutostart());
-    } catch {
-      // macOS can refuse to register the launch agent; reflect the real state back.
-      setLaunchAtLogin(await autostartEnabled().catch(() => false));
-    }
-  };
 
   const pickOutputDir = async () => {
     const picked = await open({ directory: true, multiple: false });
