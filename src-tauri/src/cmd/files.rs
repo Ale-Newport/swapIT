@@ -34,7 +34,8 @@ pub fn kind_for_extension(ext: &str) -> &'static str {
         "mp3" | "wav" | "aac" | "flac" | "ogg" | "oga" | "m4a" | "wma" | "aiff" | "aif" | "opus"
         | "alac" | "amr" | "caf" => "audio",
         "pdf" => "pdf",
-        "doc" | "docx" | "odt" | "rtf" | "pages" | "xls" | "xlsx" | "ods" | "ppt" | "pptx" | "odp" | "epub" => "document",
+        "doc" | "docx" | "odt" | "rtf" | "pages" | "xls" | "xlsx" | "xlsm" | "ods" | "numbers" | "ppt" | "pptx" | "pptm"
+        | "ppsx" | "pps" | "potx" | "odp" | "key" | "epub" => "document",
         "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "rar" => "archive",
         "txt" | "md" | "markdown" | "log" | "rst" | "tex" => "text",
         "json" | "yaml" | "yml" | "xml" | "csv" | "tsv" | "toml" | "ini" | "plist" => "data",

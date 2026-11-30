@@ -20,6 +20,18 @@ All notable changes to Toolbox are documented here. The format follows
   - *Images:* remove the background (macOS Vision, a transparent PNG), upscale 2×, crop and
     watermark.
 
+- **Merge (and split) everything else** from the radial menu:
+  - *PowerPoint and Keynote:* several decks into one `.pptx`, every slide with its own design,
+    speaker notes, pictures, video and charts (a template two decks share is stored once);
+    one deck into a file per slide.
+  - *Excel, Numbers, ODS, CSV:* every sheet into one workbook, with formatting, formulas (still
+    pointing at the right sheet), validations and filters; or the rows of several tables stacked
+    into one, columns lined up by name (CSV stays CSV); one workbook into a file per sheet.
+  - *Audio and video:* joined into one track or one video, without re-encoding when the files
+    match, otherwise at one size, frame rate and format.
+  - *Images:* one tall image, one wide image or a grid, next to *one PDF*.
+  - *Text, Markdown, code, JSON, YAML:* joined into one file (JSON arrays into one array).
+
 ### Fixed
 
 - **The shortcut no longer stops opening the ring** after the Mac has been idle, asleep or

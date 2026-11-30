@@ -5,6 +5,7 @@ pub mod files;
 pub mod hashing;
 pub mod images;
 pub mod media;
+pub mod merge;
 pub mod misc;
 pub mod pdf;
 pub mod quick;

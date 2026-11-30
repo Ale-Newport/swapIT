@@ -169,6 +169,13 @@ pub fn run() {
             cmd::docs::pdf_to_pdfa,
             cmd::docs::repair_pdf,
             cmd::docs::remove_background,
+            cmd::merge::merge_presentations,
+            cmd::merge::split_presentation,
+            cmd::merge::merge_spreadsheets,
+            cmd::merge::split_spreadsheet,
+            cmd::merge::join_media,
+            cmd::merge::stitch_images,
+            cmd::merge::join_text,
             // keep awake (caffeinate)
             cmd::awake::keep_awake_start,
             cmd::awake::keep_awake_stop,

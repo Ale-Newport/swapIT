@@ -133,7 +133,7 @@ pub async fn probe_media(inputs: Vec<String>) -> AppResult<Vec<MediaInfo>> {
 // ------------------------------------------------------------------ ffmpeg run
 
 /// Run FFmpeg, translating its `-progress` stream into fractional progress for one item.
-async fn run_ffmpeg(
+pub(crate) async fn run_ffmpeg(
     ctx: &JobCtx,
     index: usize,
     file: &Path,

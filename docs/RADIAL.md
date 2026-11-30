@@ -311,6 +311,24 @@ PDF → PowerPoint is a `convert_document` target: a PDF is read with `impress_p
 `writer_pdf_import` for everything else. Rotate, page numbers, split into pages and "one PDF" from documents run in
 the webview with pdf-lib. `cmd::docs::tests::real_tools` runs every recipe against the real programs.
 
+### Merging and splitting everything else (`cmd/merge/`, `catalog/merge.ts`)
+
+| command | args | does |
+| --- | --- | --- |
+| `merge_presentations` | `inputs, output` (≥ 2) | `FileResult` — slides in the order given, at the level of the `.pptx` parts (`merge/pptx.rs`): each slide is copied with everything it points at (layout, master, theme, media, charts, SmartArt, notes) under fresh part names, and registered in `presentation.xml` with fresh slide, master and layout ids. A master identical to one already in the deck (same template) is shared, not copied. A deck in sections gets one section per added file. Comments are left out (their authors belong to the whole deck). `.ppt`, `.odp` and Keynote go through LibreOffice to `.pptx` first. |
+| `split_presentation` | `inputs, output` | `BatchResult` — one `.pptx` per slide in `<stem> slides/`: the deck with every other slide dropped from `presentation.xml`, then every part nothing points at any more removed. |
+| `merge_spreadsheets` | `inputs, mode, output` (≥ 2) | `mode: "sheets"` — every sheet of every file in one workbook (`.ods` stays `.ods`, the rest becomes `.xlsx`). Each file goes to LibreOffice flat XML (`.fods`, one LibreOffice run for all); `merge/sheets.rs` appends the sheets with their automatic styles, page styles, number formats and validations renamed apart, shared styles merged by name, and every formula, range and chart reference to a renamed sheet rewritten; LibreOffice writes the result. A file with one sheet names it after itself. `mode: "rows"` — the first sheet of each file (CSV read here, Excel and ODS with `calamine`) stacked into one table; the same header is written once, different headers are lined up by column name. CSV in → CSV out, values untouched; otherwise a plain `.xlsx` written here. `;`-separated files read `1,5` as a number. |
+| `split_spreadsheet` | `inputs, output` | `BatchResult` — one workbook per sheet in `<stem> sheets/` (flat XML with the other sheets removed, converted in one LibreOffice run). |
+| `join_media` | `inputs, output` (≥ 2) | Same container, codecs, size and rate: FFmpeg's concat demuxer with `-c copy`. Otherwise re-encoded: audio to the first file's format (rate and channels of the richest input); video to H.264/AAC at the first video's size and frame rate, letterboxed, with silence for clips that have none. Audio and video together are refused. |
+| `stitch_images` | `inputs, direction, output` | One tall (`vertical`) or wide (`horizontal`) image, each scaled to the first one's width or height, at most 120 MP. PNG unless every input is a JPEG. |
+| `join_text` | `inputs, output` | JSON → one array, YAML → documents separated by `---`, JSON Lines and logs line after line, code with a blank line between files, prose likewise. |
+
+The ring offers them as `slides:merge`, `slides:split`, `sheets:merge` (*One workbook*), `sheets:stack` (*Stack
+rows*), `sheets:split`, `media:join`, `image:stitch-v`/`-h`/`image:contact` (under *Combine* with *one PDF*) and
+`text:join`; with several files of one kind the merge leads the first ring. `cmd::merge::real_tools` checks them on
+real files (Pandoc and LibreOffice decks, workbooks with cross-sheet formulas, FFmpeg-made audio and video); the
+`merge_named_*` tests (`--ignored`) merge files you name, for checking the result in PowerPoint or Excel.
+
 ---
 
 ## 10. As built — notes and deviations

@@ -100,6 +100,15 @@ const scenarios: Array<[string, FileInfo[]]> = [
   ['mixed kinds', [file('a.png', 'image'), file('b.mp4', 'video')]],
   ['two Word documents', [file('a.docx', 'document'), file('b.docx', 'document')]],
   ['Word and PDF', [file('a.docx', 'document'), file('b.pdf', 'pdf')]],
+  ['two PowerPoints', [file('a.pptx', 'document'), file('b.key', 'document')]],
+  ['a PowerPoint', [file('a.pptx', 'document')]],
+  ['two workbooks', [file('a.xlsx', 'document'), file('b.ods', 'document')]],
+  ['a workbook', [file('a.xlsx', 'document')]],
+  ['two CSVs', [file('a.csv', 'data'), file('b.csv', 'data')]],
+  ['a CSV and a workbook', [file('a.csv', 'data'), file('b.xlsx', 'document')]],
+  ['two songs', [file('a.mp3', 'audio'), file('b.wav', 'audio')]],
+  ['two videos', [file('a.mp4', 'video'), file('b.mov', 'video')]],
+  ['two Markdown files', [file('a.md', 'text'), file('b.md', 'text')]],
   ['something unknown', [file('a.dmg', 'other')]],
   ['nothing', []],
 ];
@@ -447,3 +456,61 @@ function sampleFilesFor(key: string): FileInfo[] {
   };
   return byKey[key] ?? [];
 }
+
+describe('merging and splitting everything else', () => {
+  it('two PowerPoints (or Keynotes): merge as slides first, one PDF next', () => {
+    const menu = build([file('a.pptx', 'document'), file('b.key', 'document')]);
+    expect(rootIds(menu).slice(0, 2)).toEqual(['slides:merge', 'doc:merge-pdf']);
+    expect(searchItems(menu.pool, 'unir powerpoint').map((i) => i.id)).toContain('slides:merge');
+  });
+
+  it('a Keynote needs LibreOffice to be merged; PowerPoints alone do not', () => {
+    const noOffice = { ...ALL, soffice: false };
+    expect(build([file('a.pptx', 'document'), file('b.key', 'document')], noOffice).root.find((i) => i.id === 'slides:merge')?.unavailable).toMatch(/LibreOffice/);
+    expect(build([file('a.pptx', 'document'), file('b.pptx', 'document')], noOffice).root.find((i) => i.id === 'slides:merge')?.unavailable).toBeUndefined();
+  });
+
+  it('one deck splits into slides; one workbook into sheets', () => {
+    expect(rootIds(build([file('a.pptx', 'document')]))[0]).toBe('slides:split');
+    expect(rootIds(build([file('a.xlsx', 'document')]))[0]).toBe('sheets:split');
+    expect(poolIds(build([file('a.docx', 'document')]))).not.toContain('slides:split');
+  });
+
+  it('workbooks: one workbook or stacked rows, ahead of everything else', () => {
+    const menu = build([file('a.xlsx', 'document'), file('b.ods', 'document')]);
+    expect(rootIds(menu).slice(0, 3)).toEqual(['sheets:merge', 'sheets:stack', 'doc:merge-pdf']);
+    expect(searchItems(menu.pool, 'unir excel').map((i) => i.id)).toContain('sheets:merge');
+  });
+
+  it('CSV files stack into a CSV, or go into one workbook', () => {
+    const menu = build([file('a.csv', 'data'), file('b.csv', 'data')]);
+    expect(rootIds(menu).slice(0, 2)).toEqual(['sheets:merge', 'sheets:stack']);
+    expect(menu.root.find((i) => i.id === 'sheets:stack')?.glyph).toBe('CSV');
+    // Stacking reads CSV itself: no LibreOffice needed.
+    expect(build([file('a.csv', 'data'), file('b.csv', 'data')], { ...ALL, soffice: false }).root.find((i) => i.id === 'sheets:stack')?.unavailable).toBeUndefined();
+    const mixed = build([file('a.csv', 'data'), file('b.xlsx', 'document')]);
+    expect(rootIds(mixed)).toEqual(expect.arrayContaining(['sheets:merge', 'sheets:stack']));
+  });
+
+  it('audio and video join first', () => {
+    expect(rootIds(build([file('a.mp3', 'audio'), file('b.wav', 'audio')]))[0]).toBe('media:join');
+    expect(rootIds(build([file('a.mp4', 'video'), file('b.mov', 'video')]))[0]).toBe('media:join');
+    expect(poolIds(build([file('a.mp4', 'video'), file('b.mp3', 'audio')]))).not.toContain('media:join');
+    expect(poolIds(build([file('a.mp3', 'audio')]))).not.toContain('media:join');
+  });
+
+  it('several images: one PDF, one tall or wide image, or a grid', () => {
+    const menu = build([file('a.png', 'image'), file('b.jpg', 'image')]);
+    expect(menuOf(menu, 'menu:combine')?.children?.map((i) => i.id)).toEqual(['convert:pdf', 'image:stitch-v', 'image:stitch-h', 'image:contact']);
+    expect(searchItems(menu.pool, 'unir imágenes').map((i) => i.id)).toContain('image:stitch-v');
+    expect(menuOf(build([file('a.png', 'image')]), 'menu:combine')).toBeUndefined();
+  });
+
+  it('text files of one kind join; different kinds and HTML do not', () => {
+    const menu = build([file('a.md', 'text'), file('b.md', 'text')]);
+    expect(rootIds(menu)[0]).toBe('text:join');
+    expect(build([file('a.json', 'data'), file('b.json', 'data')]).root.find((i) => i.id === 'text:join')?.hint).toMatch(/JSON array/);
+    expect(poolIds(build([file('a.md', 'text'), file('b.json', 'data')]))).not.toContain('text:join');
+    expect(poolIds(build([file('a.html', 'code'), file('b.html', 'code')]))).not.toContain('text:join');
+  });
+});

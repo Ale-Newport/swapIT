@@ -16,15 +16,15 @@ use std::path::{Path, PathBuf};
 use tauri::AppHandle;
 
 /// A scratch folder that is removed when it goes out of scope, whatever happened.
-struct Work(PathBuf);
+pub(crate) struct Work(pub(crate) PathBuf);
 
 impl Work {
-    fn new(tag: &str) -> AppResult<Self> {
+    pub(crate) fn new(tag: &str) -> AppResult<Self> {
         let dir = std::env::temp_dir().join(format!("toolbox-{tag}-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir)?;
         Ok(Self(dir))
     }
-    fn join(&self, name: impl AsRef<Path>) -> PathBuf {
+    pub(crate) fn join(&self, name: impl AsRef<Path>) -> PathBuf {
         self.0.join(name)
     }
 }

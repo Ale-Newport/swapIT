@@ -541,6 +541,35 @@ pub(crate) async fn office_convert(
     pick_converted(work, target).ok_or_else(|| office_failure(&input_ext, target, &out))
 }
 
+/// Convert several files in one LibreOffice run (much faster than one run each) into `work`,
+/// each keeping its stem. Returns the files written, in the order of `inputs`.
+pub(crate) async fn office_convert_all(
+    job: Option<&jobs::JobHandle>,
+    soffice: &std::path::Path,
+    inputs: &[PathBuf],
+    target: &str,
+    work: &std::path::Path,
+) -> AppResult<Vec<PathBuf>> {
+    let mut args: Vec<String> = vec![office_profile_arg(), "--headless".into(), "--norestore".into(), "--convert-to".into(), target.to_string()];
+    args.push("--outdir".into());
+    args.push(work.to_string_lossy().to_string());
+    args.extend(inputs.iter().map(|p| p.to_string_lossy().to_string()));
+    let _one_at_a_time = OFFICE_LOCK.lock().await;
+    let out = jobs::run(job, soffice, &args).await?;
+    let ext = target.split(':').next().unwrap_or(target);
+    inputs
+        .iter()
+        .map(|p| {
+            let made = work.join(format!("{}.{ext}", paths::stem(p)));
+            if made.exists() {
+                Ok(made)
+            } else {
+                Err(office_failure(&paths::extension(p), ext, &out))
+            }
+        })
+        .collect()
+}
+
 /// Convert documents with LibreOffice (DOCX ↔ PDF and friends).
 #[tauri::command]
 pub async fn convert_document(

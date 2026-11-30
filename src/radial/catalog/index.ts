@@ -11,6 +11,7 @@ import { convertItems } from './convert';
 import { documentMergeItems, imageExtraItems, pdfPageItems } from './documents';
 import { editItems } from './edit';
 import { extraItems } from './extras';
+import { mergeItems, splitItems } from './merge';
 import { textItems } from './text';
 import { toolItems } from './tools';
 import { compact, menu, preferAvailable, shortLabel, ui, type CatalogInput } from './util';
@@ -77,7 +78,19 @@ function direct(map: Map<string, RadialItem>, exts: string[], count: number): Ra
 // ------------------------------------------------------------------ per kind
 
 function imageRoot(input: CatalogInput, all: Map<string, RadialItem>, convert: RadialItem[]): RadialItem[] {
-  const formats = direct(all, ['jpg', 'png', 'webp', 'pdf'], 3);
+  const many = input.files.length > 1;
+  // Several images: one PDF, one tall or wide picture, or a grid, all one petal away.
+  const combine = many
+    ? menu({
+        id: 'menu:combine',
+        label: 'Combine',
+        title: 'One PDF, one image or a grid',
+        icon: 'Combine',
+        keywords: ['merge', 'combine', 'join', 'collage', 'stitch', 'unir imágenes', 'juntar fotos', 'one pdf'],
+        children: ['convert:pdf', 'image:stitch-v', 'image:stitch-h', 'image:contact'].map((id) => all.get(id)),
+      })
+    : null;
+  const formats = direct(all, many ? ['jpg', 'png', 'webp'] : ['jpg', 'png', 'webp', 'pdf'], many ? 2 : 3);
   const shown = new Set(formats.map((i) => i.id));
   const otherFormats = menu({
     id: 'menu:formats',
@@ -126,11 +139,12 @@ function imageRoot(input: CatalogInput, all: Map<string, RadialItem>, convert: R
     icon: 'Ellipsis',
     children: [all.get('image:cutout'), otherFormats, edit, read, extras],
   });
-  return compact([...formats, all.get('edit:compress'), resize, more]);
+  return compact([...formats, combine, all.get('edit:compress'), resize, more]);
 }
 
 function videoRoot(all: Map<string, RadialItem>, convert: RadialItem[]): RadialItem[] {
-  const formats = direct(all, ['mp4', 'gif', 'mp3', 'webm'], 3);
+  const join = all.get('media:join');
+  const formats = direct(all, ['mp4', 'gif', 'mp3', 'webm'], join ? 2 : 3);
   const shown = new Set(formats.map((i) => i.id));
   const otherFormats = menu({
     id: 'menu:formats',
@@ -154,11 +168,12 @@ function videoRoot(all: Map<string, RadialItem>, convert: RadialItem[]): RadialI
     icon: 'Ellipsis',
     children: [otherFormats, edit, all.get('edit:video-trim'), all.get('edit:video-thumb'), all.get('tool:info')],
   });
-  return compact([...formats, all.get('edit:video-compress'), all.get('edit:mute'), more]);
+  return compact([join, ...formats, all.get('edit:video-compress'), all.get('edit:mute'), more]);
 }
 
 function audioRoot(all: Map<string, RadialItem>, convert: RadialItem[]): RadialItem[] {
-  const formats = direct(all, ['mp3', 'm4a', 'wav', 'flac'], 3);
+  const join = all.get('media:join');
+  const formats = direct(all, ['mp3', 'm4a', 'wav', 'flac'], join ? 2 : 3);
   const shown = new Set(formats.map((i) => i.id));
   const otherFormats = menu({
     id: 'menu:formats',
@@ -182,7 +197,7 @@ function audioRoot(all: Map<string, RadialItem>, convert: RadialItem[]): RadialI
     icon: 'Ellipsis',
     children: [otherFormats, edit, all.get('edit:audio-trim'), all.get('tool:info')],
   });
-  return compact([...formats, all.get('edit:normalize'), all.get('edit:audio-small'), more]);
+  return compact([join, ...formats, all.get('edit:normalize'), all.get('edit:audio-small'), more]);
 }
 
 /**
@@ -241,11 +256,12 @@ function pdfRoot(input: CatalogInput, all: Map<string, RadialItem>): RadialItem[
   ]);
 }
 
-function documentRoot(convert: RadialItem[], merges: RadialItem[]): RadialItem[] {
-  const order = ['pdf', 'docx', 'txt', 'md', 'html'];
+function documentRoot(convert: RadialItem[], merges: RadialItem[], splits: RadialItem[]): RadialItem[] {
+  const order = ['pdf', 'docx', 'xlsx', 'pptx', 'csv', 'txt', 'md', 'html'];
   const sorted = [...convert].sort((a, b) => rank(order, a) - rank(order, b));
-  // Several documents: merging them is what people came for.
-  const lead = [...merges, ...preferAvailable(sorted, 5 - merges.length)];
+  // Several documents: merging them is what people came for. One deck or workbook: splitting it.
+  const actions = [...merges, ...splits].slice(0, 4);
+  const lead = [...actions, ...preferAvailable(sorted, 5 - actions.length)];
   const shown = new Set(lead.map((i) => i.id));
   const more = menu({
     id: 'menu:formats',
@@ -263,12 +279,14 @@ function rank(order: string[], item: RadialItem): number {
   return i === -1 ? order.length : i;
 }
 
-function textRoot(files: FileInfo[], text: RadialItem[]): RadialItem[] {
+function textRoot(files: FileInfo[], text: RadialItem[], merges: RadialItem[]): RadialItem[] {
   if (files.length === 0) return [];
   const quick = text.filter((i) => i.id === 'text:stats' || i.id === 'text:copy');
   const conversions = text.filter((i) => !quick.includes(i));
-  const lead = conversions.slice(0, 5);
-  const overflow = [...conversions.slice(5), ...quick];
+  // Several files: joining them (or stacking their rows) comes first.
+  const room = 5 - merges.length;
+  const lead = [...merges, ...conversions.slice(0, room)];
+  const overflow = [...conversions.slice(room), ...quick];
   if (lead.length + overflow.length <= 6) return [...lead, ...overflow];
   const more = menu({
     id: 'menu:more',
@@ -283,10 +301,10 @@ function textRoot(files: FileInfo[], text: RadialItem[]): RadialItem[] {
 /** Pick the right first ring for what is selected. */
 function filesRoot(
   input: CatalogInput,
-  parts: { all: Map<string, RadialItem>; convert: RadialItem[]; text: RadialItem[]; tools: RadialItem[]; merges: RadialItem[] },
+  parts: { all: Map<string, RadialItem>; convert: RadialItem[]; text: RadialItem[]; tools: RadialItem[]; merges: RadialItem[]; splits: RadialItem[] },
 ): RadialItem[] {
   const { files } = input;
-  const { all, convert, text, tools, merges } = parts;
+  const { all, convert, text, tools, merges, splits } = parts;
   const kinds = new Set(files.map((f) => f.kind));
   const only = kinds.size === 1 ? [...kinds][0] : null;
 
@@ -302,7 +320,7 @@ function filesRoot(
     case 'pdf':
       return pdfRoot(input, all);
     case 'document':
-      return documentRoot(convert, merges);
+      return documentRoot(convert, merges, splits);
     case 'archive':
       return tools.slice(0, 6);
     case 'folder':
@@ -310,7 +328,7 @@ function filesRoot(
     case 'text':
     case 'data':
     case 'code':
-      return textRoot(files, text);
+      return textRoot(files, text, merges);
     default:
       // A mix, or something with no converter of its own: the common conversions, then the
       // checksum. PDFs and documents together can become one PDF.
@@ -405,11 +423,15 @@ export function buildMenu(args: BuildArgs): MenuModel {
   const edit = editItems(input);
   const toolSet = toolItems(input);
   const pdfPages = pdfPageItems(input);
-  const merges = documentMergeItems(input);
+  // Slides and spreadsheets merge as such; anything office-like can also become one PDF.
+  const merges = [...mergeItems(input), ...documentMergeItems(input)];
+  const splits = splitItems(input);
   const imageExtras = imageExtraItems(input);
-  const all = byId([...convert, ...text, ...edit, ...toolSet, ...pdfPages, ...imageExtras]);
-  const standard = filesRoot(input, { all, convert, text, tools: toolSet, merges });
-  const candidates = leaves([...standard, ...convert, ...text, ...edit, ...pdfPages, ...merges, ...imageExtras, ...toolSet]);
+  const all = byId([...convert, ...text, ...edit, ...toolSet, ...pdfPages, ...imageExtras, ...merges, ...splits]);
+  // Images and media place their merges themselves; the rest lead with them.
+  const leading = merges.filter((i) => !i.id.startsWith('image:') && i.id !== 'media:join');
+  const standard = filesRoot(input, { all, convert, text, tools: toolSet, merges: leading, splits });
+  const candidates = leaves([...standard, ...convert, ...text, ...edit, ...pdfPages, ...merges, ...splits, ...imageExtras, ...toolSet]);
   const root = applyLayout(standard, candidates, layout);
 
   // Everything the rings do not show is still one search away.
@@ -420,6 +442,7 @@ export function buildMenu(args: BuildArgs): MenuModel {
     ...edit,
     ...pdfPages,
     ...merges,
+    ...splits,
     ...imageExtras,
     ...toolSet,
     ...extraItems(input),

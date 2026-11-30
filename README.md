@@ -167,6 +167,12 @@ into one PDF; make scanned PDFs searchable (OCR); split a PDF into pages; rotate
 PDF → Word, PowerPoint, JPG, text or PDF/A; protect, unlock or repair. For photos: remove the background (macOS
 Vision), upscale 2×, crop, watermark.
 
+**Merge anything, split it again.** PowerPoint and Keynote decks into one `.pptx` (every slide keeps its own
+design, notes and media); Excel, Numbers, ODS and CSV files into one workbook (formatting and formulas intact) or
+their rows stacked into one table; audio into one track, videos into one video; images into one tall or wide
+picture, a grid or a PDF; text, Markdown, code, JSON and YAML into one file. And the other way: a deck into one
+file per slide, a workbook into one file per sheet.
+
 **Create from Finder.** *Text file*, *Markdown* (with meeting-notes, daily-note, to-do, README and blog-post
 templates; the file is named after your first heading), 14 file types in all, *Record audio* (live waveform, pause,
 M4A natively, MP3/WAV when FFmpeg is present), *Paste as file*, *Daily note*, *Text from screen* (drag over any text
